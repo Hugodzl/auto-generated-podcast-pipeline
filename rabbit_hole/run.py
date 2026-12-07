@@ -8,7 +8,8 @@ from rabbit_hole.config import Config, load_config
 from rabbit_hole.lockfile import PipelineLockError, acquire_lock
 from rabbit_hole.logging_config import configure_logging, post_discord
 from rabbit_hole.audio import AudioBoostError, boost_loudness
-from rabbit_hole.notebooklm import (GeneratedEpisode, NotebookLMError, NotebookLMRateLimited,
+from rabbit_hole.notebooklm import (GeneratedEpisode, NotebookLMAuthExpired, NotebookLMError,
+                                    NotebookLMRateLimited,
                                     SourceRef, generate, nlm_label)
 from rabbit_hole.plex import file_episode
 from rabbit_hole.ranker import interleave_topics, rank
@@ -152,6 +153,14 @@ def run_pipeline(cfg: Config, state: State, pdf_dir: Path, audio_dir: Path,
         try:
             ep = generate(paper, cfg.notebooklm, out_dir=audio_dir, sources=sources,
                           label=nlm_label(paper.pdf_path, paper.source.link))
+        except NotebookLMAuthExpired as e:
+            # Every remaining candidate would fail the same way, and unlike a
+            # rate limit it won't clear by itself: stop and fail the run with
+            # the login message (main() puts it in the run row and Discord).
+            state.delete_pending(pending_id)
+            logger.error("nlm_auth_expired", title=paper.title, error=str(e),
+                         episodes=generated)
+            raise
         except NotebookLMRateLimited as e:
             # NotebookLM caps audio overviews per account per day, and the cap
             # outlasts any wait worth doing inside a run. Every remaining

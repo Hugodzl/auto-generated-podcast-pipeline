@@ -10,7 +10,7 @@ from structlog.testing import capture_logs
 from rabbit_hole import notebooklm
 from rabbit_hole.config import NotebookLMConfig
 from rabbit_hole.notebooklm import (GeneratedEpisode, generate, NotebookLMError,
-                                    NotebookLMRateLimited)
+                                    NotebookLMAuthExpired, NotebookLMRateLimited)
 from rabbit_hole.resolver import Paper
 from rabbit_hole.sources import FeedItem
 
@@ -63,7 +63,9 @@ class FakeNlm:
 
     def __init__(self, *, statuses=("completed",), create_rc=0, add_rc=0,
                  audio_rc=0, download_rc=0, make_file=True, download_fail_times=0,
-                 audio_stdout=""):
+                 audio_stdout="", create_stdout="", add_stdout=""):
+        self.create_stdout = create_stdout
+        self.add_stdout = add_stdout
         self.statuses = list(statuses)
         self.create_rc = create_rc
         self.add_rc = add_rc
@@ -84,7 +86,7 @@ class FakeNlm:
         parts = cmd[1:]
         if parts[:2] == ["notebook", "create"]:
             self._title = parts[2]
-            return _Result(self.create_rc)
+            return _Result(self.create_rc, self.create_stdout)
         if parts[:2] == ["list", "notebooks"]:
             data = []
             if self._title is not None and self.create_rc == 0:
@@ -92,7 +94,7 @@ class FakeNlm:
                          "source_count": 1, "updated_at": "2026-05-27T00:00:00Z"}]
             return _Result(0, json.dumps(data))
         if parts[:2] == ["source", "add"]:
-            return _Result(self.add_rc)
+            return _Result(self.add_rc, self.add_stdout)
         if parts[:2] == ["audio", "create"]:
             return _Result(self.audio_rc, self.audio_stdout)
         if parts[:2] == ["status", "artifacts"]:
@@ -559,3 +561,63 @@ def test_rate_limit_detection_matches_the_grpc_code_and_the_prose(tmp_path):
     assert notebooklm._is_rate_limited("Error: RESOURCE_EXHAUSTED") is True
     assert notebooklm._is_rate_limited("Error: notebook not found") is False
     assert notebooklm._is_rate_limited("") is False
+
+
+# What nlm prints when its saved Google session has lapsed. Captured from the
+# 2026-11-30 and 2026-12-07 runs, which each burned 5 candidates against it.
+AUTH_EXPIRED_OUTPUT = (
+    "Error: Failed to create notebook: Authentication expired. Run 'nlm login' in "
+    "your terminal to re-authenticate. MCP users: the server should auto-detect "
+    "the new credentials; if not, call the refresh_auth tool."
+)
+
+
+def test_run_nlm_raises_auth_expired_when_notebook_create_needs_a_login(tmp_path, monkeypatch):
+    fake = FakeNlm(create_rc=1, create_stdout=AUTH_EXPIRED_OUTPUT)
+    _install_fake(monkeypatch, fake)
+
+    with pytest.raises(NotebookLMAuthExpired) as excinfo:
+        notebooklm._run_nlm("nlm", tmp_path / "p.pdf", tmp_path / "o")
+
+    assert "nlm login" in str(excinfo.value)
+
+
+def test_run_nlm_raises_auth_expired_at_source_add_and_still_deletes_the_notebook(tmp_path, monkeypatch):
+    fake = FakeNlm(add_rc=1, add_stdout="Error: Authentication expired. Run 'nlm login'")
+    _install_fake(monkeypatch, fake)
+
+    with pytest.raises(NotebookLMAuthExpired):
+        notebooklm._run_nlm("nlm", tmp_path / "p.pdf", tmp_path / "o")
+
+    assert fake.deleted_notebooks() == [fake.notebook_id]
+
+
+def test_run_nlm_raises_auth_expired_at_audio_create(tmp_path, monkeypatch):
+    fake = FakeNlm(audio_rc=1, audio_stdout=AUTH_EXPIRED_OUTPUT)
+    _install_fake(monkeypatch, fake)
+
+    with pytest.raises(NotebookLMAuthExpired):
+        notebooklm._run_nlm("nlm", tmp_path / "p.pdf", tmp_path / "o")
+
+
+def test_an_ordinary_create_failure_is_still_a_plain_miss(tmp_path, monkeypatch):
+    fake = FakeNlm(create_rc=1, create_stdout="Error: internal server error")
+    _install_fake(monkeypatch, fake)
+
+    assert notebooklm._run_nlm("nlm", tmp_path / "p.pdf", tmp_path / "o") is None
+
+
+def test_generate_propagates_auth_expired_instead_of_produced_no_audio(tmp_path, monkeypatch):
+    paper = make_paper(tmp_path)
+    fake = FakeNlm(create_rc=1, create_stdout=AUTH_EXPIRED_OUTPUT)
+    _install_fake(monkeypatch, fake)
+
+    with pytest.raises(NotebookLMAuthExpired):
+        generate(paper, NotebookLMConfig(nlm_command="nlm"), out_dir=tmp_path)
+
+
+def test_auth_expiry_detection():
+    assert notebooklm._is_auth_expired(AUTH_EXPIRED_OUTPUT) is True
+    assert notebooklm._is_auth_expired("Error: not authenticated. Run nlm login") is True
+    assert notebooklm._is_auth_expired("Error: internal server error") is False
+    assert notebooklm._is_auth_expired("") is False

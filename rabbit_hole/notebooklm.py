@@ -34,6 +34,22 @@ class NotebookLMRateLimited(NotebookLMError):
     """
 
 
+class NotebookLMAuthExpired(NotebookLMError):
+    """nlm's saved Google session has lapsed; only a human `nlm login` fixes it.
+
+    Like a rate limit, every remaining paper would fail identically -- but
+    unlike one it does not clear by itself, so the run is a failure, and the
+    message must say what to do (2026-11-30 and 2026-12-07 each burned 5
+    candidates and reported only the last one's "produced no audio").
+    """
+
+
+# Matched against nlm's prose: "Authentication expired. Run 'nlm login' ...".
+_AUTH_EXPIRED_MARKERS = ("authentication expired", "not authenticated", "nlm login")
+
+_AUTH_EXPIRED_MESSAGE = ("NotebookLM login expired — run `nlm login` on the pipeline "
+                         "machine, then re-run (see the nlm_call_failed log line)")
+
 # nlm surfaces this as gRPC code 8 (RESOURCE_EXHAUSTED) wrapped in a Tailwind
 # UserDisplayableError. Its prose says "wait a few minutes", but the cap
 # observed on 2026-09-07 outlasted the run by hours -- treat it as "not today".
@@ -122,6 +138,16 @@ def _cli_output(result) -> str:
 def _is_rate_limited(text: str) -> bool:
     low = text.lower()
     return any(m in low for m in _RATE_LIMIT_MARKERS)
+
+
+def _is_auth_expired(text: str) -> bool:
+    low = text.lower()
+    return any(m in low for m in _AUTH_EXPIRED_MARKERS)
+
+
+def _raise_if_auth_expired(output: str) -> None:
+    if _is_auth_expired(output):
+        raise NotebookLMAuthExpired(_AUTH_EXPIRED_MESSAGE)
 
 
 def _log_call_failed(step: str, result, **ctx) -> str:
@@ -222,8 +248,9 @@ def _run_nlm(nlm_command: str, sources, out_dir: Path, *,
     per-run notebook is deleted afterward. Any failure — non-zero exit, timeout,
     missing binary, or generation never completing — returns None so the
     orchestrator's failure budget handles them uniformly, and logs what the CLI
-    said (`nlm_call_failed`). The one exception is a spent audio allowance,
-    which raises NotebookLMRateLimited: no other paper would fare better.
+    said (`nlm_call_failed`). The exceptions are the account-wide failures,
+    where no other paper would fare better: a spent audio allowance raises
+    NotebookLMRateLimited, an expired login raises NotebookLMAuthExpired.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -233,7 +260,8 @@ def _run_nlm(nlm_command: str, sources, out_dir: Path, *,
     try:
         created = _nlm(nlm_command, ["notebook", "create", title], _CALL_TIMEOUT)
         if created is None or created.returncode != 0:
-            _log_call_failed("notebook create", created, title=title)
+            output = _log_call_failed("notebook create", created, title=title)
+            _raise_if_auth_expired(output)
             return None
         notebook_id = _find_notebook_id(nlm_command, title)
         if not notebook_id:
@@ -251,8 +279,9 @@ def _run_nlm(nlm_command: str, sources, out_dir: Path, *,
                 _SOURCE_WAIT_TIMEOUT + _CALL_TIMEOUT,
             )
             if added is None or added.returncode != 0:
-                _log_call_failed("source add", added, notebook_id=notebook_id,
-                                 source=ref.value)
+                output = _log_call_failed("source add", added, notebook_id=notebook_id,
+                                          source=ref.value)
+                _raise_if_auth_expired(output)
                 return None
             _log.info("nlm_source_added", notebook_id=notebook_id,
                       source=ref.value, index=i, total=len(refs))
@@ -268,6 +297,7 @@ def _run_nlm(nlm_command: str, sources, out_dir: Path, *,
         requested = _nlm(nlm_command, audio_args, _CALL_TIMEOUT)
         if requested is None or requested.returncode != 0:
             output = _log_call_failed("audio create", requested, notebook_id=notebook_id)
+            _raise_if_auth_expired(output)
             if _is_rate_limited(output):
                 # Raise rather than return None: the next paper would hit the
                 # same wall, so the caller must stop the run, not retry.

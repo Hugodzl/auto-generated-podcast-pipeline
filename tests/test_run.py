@@ -5,7 +5,7 @@ import pytest
 
 from rabbit_hole.config import Config
 from rabbit_hole.notebooklm import (GeneratedEpisode, NotebookLMError,
-                                    NotebookLMRateLimited)
+                                    NotebookLMAuthExpired, NotebookLMRateLimited)
 from rabbit_hole.resolver import Paper
 from rabbit_hole.run import RunStoppedEarly, run_pipeline
 from rabbit_hole.sources import FeedItem
@@ -570,3 +570,31 @@ def test_run_summary_says_why_a_run_stopped_short(tmp_path):
     assert "1/2" in summary
     assert "Whale song" in summary
     assert "rate limited" in summary
+
+
+def test_run_pipeline_stops_at_the_first_expired_login(tmp_path, monkeypatch):
+    # 2026-11-30 and 2026-12-07: an expired nlm login failed 5 papers in a row
+    # and the run reported the last one's "produced no audio". Every paper would
+    # fail the same way, so stop at once and let the login message through.
+    st = State(tmp_path / "state.db", MIGRATIONS)
+    st.init()
+    cfg = _config(episodes_per_run=2)
+    items = [_item(f"Whale paper {i}", f"http://x/p{i}") for i in range(5)]
+    by_link = {it.link: _paper_for(it) for it in items}
+    attempts = []
+
+    def _generate(paper, *a, **k):
+        attempts.append(paper.title)
+        raise NotebookLMAuthExpired("NotebookLM login expired - run `nlm login`")
+
+    monkeypatch.setattr("rabbit_hole.run.poll_all", lambda c, s, **k: iter(items))
+    monkeypatch.setattr("rabbit_hole.run.resolve", lambda item, *a, **k: by_link[item.link])
+    monkeypatch.setattr("rabbit_hole.run.generate", _generate)
+    monkeypatch.setattr("rabbit_hole.run._plex_token", lambda cfg: "token")
+
+    with pytest.raises(NotebookLMAuthExpired) as excinfo:
+        run_pipeline(cfg, st, pdf_dir=tmp_path, audio_dir=tmp_path, logger=_NullLog())
+
+    assert len(attempts) == 1
+    assert "nlm login" in str(excinfo.value)
+    assert st.list_pending() == []
