@@ -45,7 +45,10 @@ class NotebookLMAuthExpired(NotebookLMError):
 
 
 # Matched against nlm's prose: "Authentication expired. Run 'nlm login' ...".
-_AUTH_EXPIRED_MARKERS = ("authentication expired", "not authenticated", "nlm login")
+# The rest are other phrasings nlm 0.19 uses for the same lapsed session.
+_AUTH_EXPIRED_MARKERS = ("authentication expired", "not authenticated", "nlm login",
+                         "cookies have expired", "authentication may have expired",
+                         "login expired")
 
 _AUTH_EXPIRED_MESSAGE = ("NotebookLM login expired — run `nlm login` on the pipeline "
                          "machine, then re-run (see the nlm_call_failed log line)")

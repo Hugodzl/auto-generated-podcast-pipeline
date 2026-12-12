@@ -619,5 +619,7 @@ def test_generate_propagates_auth_expired_instead_of_produced_no_audio(tmp_path,
 def test_auth_expiry_detection():
     assert notebooklm._is_auth_expired(AUTH_EXPIRED_OUTPUT) is True
     assert notebooklm._is_auth_expired("Error: not authenticated. Run nlm login") is True
+    assert notebooklm._is_auth_expired("Error: Cookies have expired") is True
+    assert notebooklm._is_auth_expired("Error: authentication may have expired") is True
     assert notebooklm._is_auth_expired("Error: internal server error") is False
     assert notebooklm._is_auth_expired("") is False
