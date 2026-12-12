@@ -114,19 +114,19 @@ weight = 0.8
 [[sources]]
 name = "arXiv cs.AI"
 type = "rss"
-url = "http://export.arxiv.org/rss/cs.AI"
+url = "https://rss.arxiv.org/rss/cs.AI"
 weight = 0.6
 
 [[sources]]
 name = "arXiv cs.LG"
 type = "rss"
-url = "http://export.arxiv.org/rss/cs.LG"
+url = "https://rss.arxiv.org/rss/cs.LG"
 weight = 0.6
 
 [[sources]]
 name = "arXiv cs.CL"
 type = "rss"
-url = "http://export.arxiv.org/rss/cs.CL"
+url = "https://rss.arxiv.org/rss/cs.CL"
 weight = 0.6
 
 # Computers-and-Society and HCI: the peer-reviewed half of "Technology and
@@ -134,13 +134,13 @@ weight = 0.6
 [[sources]]
 name = "arXiv cs.CY"
 type = "rss"
-url = "http://export.arxiv.org/rss/cs.CY"
+url = "https://rss.arxiv.org/rss/cs.CY"
 weight = 0.6
 
 [[sources]]
 name = "arXiv cs.HC"
 type = "rss"
-url = "http://export.arxiv.org/rss/cs.HC"
+url = "https://rss.arxiv.org/rss/cs.HC"
 weight = 0.5
 
 [[sources]]
