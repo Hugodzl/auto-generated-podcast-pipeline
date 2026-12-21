@@ -17,6 +17,8 @@ $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 7am
 # at ~40 min of NotebookLM each plus resolve/boost/file overhead.
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 6) `
                                          -StartWhenAvailable `
+                                         -AllowStartIfOnBatteries `
+                                         -DontStopIfGoingOnBatteries `
                                          -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName "RabbitHoleWeekly" -Action $action -Trigger $trigger `
                        -Settings $settings -Force | Out-Null
