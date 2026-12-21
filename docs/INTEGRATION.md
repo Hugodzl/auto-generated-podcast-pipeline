@@ -244,6 +244,16 @@ powershell -File scripts\register_weekly_task.ps1
 - [ ] Run the task once manually from Task Scheduler to confirm it works under
       the scheduled context (not just your interactive shell).
 
+Then register the daily missed-run check, which posts to the same Discord
+webhook once 8 days pass without a successful run (and daily until one does):
+
+```powershell
+powershell -File scripts\register_watchdog_task.ps1
+```
+
+It runs on this machine, so it cannot alert while the machine is off; it catches
+up after power-on.
+
 ---
 
 ## 9. After integration: tell Claude

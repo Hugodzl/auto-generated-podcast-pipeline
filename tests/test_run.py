@@ -598,3 +598,44 @@ def test_run_pipeline_stops_at_the_first_expired_login(tmp_path, monkeypatch):
     assert len(attempts) == 1
     assert "nlm login" in str(excinfo.value)
     assert st.list_pending() == []
+
+
+@pytest.mark.parametrize("first, second", [
+    # one arXiv paper cross-listed in two category feeds
+    (("Whale songs", "https://arxiv.org/abs/2512.00001"),
+     ("Whale songs", "https://arxiv.org/abs/2512.00001")),
+    # same arXiv id, another version and a retouched title
+    (("Whale songs", "https://arxiv.org/abs/2512.00001v1"),
+     ("Whale songs, revisited", "https://arxiv.org/abs/2512.00001v2")),
+    # same DOI behind two different links
+    (("Whale songs", "https://doi.org/10.1234/abc"),
+     ("Whale Songs: a study", "https://doi.org/10.1234/ABC")),
+    # same title differing only in case and spacing
+    (("Whale songs", "http://a/1"), ("Whale  Songs", "http://b/2")),
+])
+def test_same_paper_twice_in_one_batch_takes_one_slot(tmp_path, monkeypatch, first, second):
+    cfg = _config(episodes_per_run=2)
+    state = State(tmp_path / "s.db", MIGRATIONS)
+    state.init()
+    items = [_item(*first), _item(*second, source_weight=0.9),
+             _item("Another whale paper", "http://c/3", source_weight=0.5)]
+    monkeypatch.setattr("rabbit_hole.run.poll_all", lambda c, s, logger=None: iter(items))
+    monkeypatch.setattr("rabbit_hole.run.resolve",
+                        lambda item, apis, st, pdf_dir: _paper_for(item))
+    generated = []
+
+    def fake_generate(paper, nlm_cfg, out_dir, **kwargs):
+        generated.append(paper.title)
+        return _ep(paper, tmp_path)
+
+    monkeypatch.setattr("rabbit_hole.run.generate", fake_generate)
+    monkeypatch.setattr("rabbit_hole.run.boost_loudness", lambda p, gain: None)
+    monkeypatch.setattr("rabbit_hole.run.file_episode",
+                        lambda ep, bucket, plex_cfg, token: tmp_path / "f.m4a")
+    monkeypatch.setattr("rabbit_hole.run.recover_orphans", lambda *a, **k: [])
+    monkeypatch.setattr("rabbit_hole.run._plex_token", lambda c: "")
+
+    run_pipeline(cfg, state, pdf_dir=tmp_path, audio_dir=tmp_path, logger=_NullLog())
+
+    # the higher-scoring copy wins, and the second slot goes to a different paper
+    assert generated == [first[0], "Another whale paper"]

@@ -12,9 +12,9 @@ from rabbit_hole.notebooklm import (GeneratedEpisode, NotebookLMAuthExpired, Not
                                     NotebookLMRateLimited,
                                     SourceRef, generate, nlm_label)
 from rabbit_hole.plex import file_episode
-from rabbit_hole.ranker import interleave_topics, rank
+from rabbit_hole.ranker import ScoredItem, interleave_topics, rank
 from rabbit_hole.recovery import recover_orphans
-from rabbit_hole.resolver import extract_doi, paper_from_link, resolve
+from rabbit_hole.resolver import ARXIV_RE, extract_doi, paper_from_link, resolve
 from rabbit_hole.sources import poll_all
 from rabbit_hole.state import State, hash_str
 
@@ -63,6 +63,30 @@ def _run_summary(state: State, run_id: int, status: str, count: int, target: int
     reason = f"\nStopped early: {note}" if note else ""
     return (f"Rabbit Hole run {status}: {count}/{target} episodes\n"
             f"{lines}{reason}{warnings}")
+
+
+def _dedupe_batch(ranked: list[ScoredItem]) -> list[ScoredItem]:
+    """Keep one copy of each paper within a batch (the first, i.e. best-scored).
+
+    has_episode only knows about PAST episodes, so a paper cross-listed in two
+    feeds would otherwise fill two slots of the same run. Two items are the same
+    paper if they share a DOI, an arXiv ID (any version) or a title.
+    """
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for s in ranked:
+        keys = {("title", " ".join(s.item.title.split()).casefold())}
+        doi = extract_doi(s.item)
+        if doi:
+            keys.add(("doi", doi.lower()))
+        # The link only: a summary may cite some OTHER paper's arXiv ID.
+        arxiv = ARXIV_RE.search(s.item.link)
+        if arxiv:
+            keys.add(("arxiv", arxiv.group(1).split("v")[0]))
+        if seen.isdisjoint(keys):
+            unique.append(s)
+        seen |= keys
+    return unique
 
 
 def _publish(ep: GeneratedEpisode, topic_bucket: str, score: float, cfg: Config,
@@ -117,7 +141,7 @@ def run_pipeline(cfg: Config, state: State, pdf_dir: Path, audio_dir: Path,
              if not state.has_episode(doi=extract_doi(it), title_hash=hash_str(it.title))]
 
     # 3. rank the raw items (no PDFs yet); rank returns the full score>0 list, sorted desc.
-    ranked = rank(items, cfg.topics, cfg.ranking)
+    ranked = _dedupe_batch(rank(items, cfg.topics, cfg.ranking))
     logger.info("ranked", count=len(ranked))
     if cfg.ranking.topic_round_robin:
         ranked = interleave_topics(ranked)
