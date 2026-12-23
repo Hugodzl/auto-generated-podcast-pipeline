@@ -13,7 +13,7 @@
 # (-m rabbit_hole.run), not a one-off episode.
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("topic", "ai-sources", "knowledge-system", "book")]
+    [ValidateSet("topic", "ai-sources", "knowledge-system", "book", "singularity")]
     [string]$Episode,
 
     # Ingestion is serial (~10-30s per source) and generation is 15-45 min on top.
